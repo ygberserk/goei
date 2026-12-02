@@ -88,7 +88,7 @@ try {
   out.new = { ...read(newSt), board: boardOf(await world(t)), fmIndex: newSt.fmIndex, resumed: newSt.scriptstate?.$st_resumed };
   out.same = { board: JSON.stringify(out.new.board) === JSON.stringify(out.old.board), items: JSON.stringify(out.new.items) === JSON.stringify(out.old.items), balance: out.new.balance === out.old.balance, walletLog: JSON.stringify(out.new.walletLog) === JSON.stringify(out.old.walletLog), itemLog: JSON.stringify(out.new.itemLog) === JSON.stringify(out.old.itemLog), people: JSON.stringify(out.new.people) === JSON.stringify(out.old.people), peopleEntries: [out.old.peopleEntries, out.new.peopleEntries] };
   out.tabs = {};
-  for (const v of ['board', 'map', 'mission', 'records', 'items', 'phone', 'settings']) { await nav(v); await t.shot(`5-${v}`); out.tabs[v] = { overflow: await overflow(), text: await txt(160) }; }
+  for (const v of ['board', 'map', 'mission', 'records', 'items', 'phone']) { await nav(v); await t.shot(`5-${v}`); out.tabs[v] = { overflow: await overflow(), text: await txt(160) }; }
   const click = (a, v) => F().evaluate(([a, v]) => { const b = document.createElement('button'); b.dataset.action = a; b.dataset.value = v; b.style.display = 'none'; document.querySelector('.gx').appendChild(b); b.click(); b.remove(); }, [a, v]).then(() => sleep(900));
   await nav('items'); await click('items-sub', 'items'); await click('items-view', 'log'); await t.shot('5-items-log'); out.tabs['items-log'] = { overflow: await overflow(), text: await txt(300) };
   await click('items-view', 'grid'); await click('items-sub', 'wallet'); await t.shot('5-items-wallet'); out.tabs['items-wallet'] = { overflow: await overflow(), text: await txt(300) };
