@@ -374,7 +374,7 @@ export async function manageAction(action: string, root: HTMLElement | null, ctx
         const save = buildSave(ctx.chat, { people: livePeopleStore(ctx.chat, ctx.char.globalLore), plugin: PLUGIN_VERSION, walletStart: getPrefs().walletStart ?? WALLET_START_DEFAULT });
         const d = new Date();
         const p2 = (n: number) => String(n).padStart(2, '0');
-        downloadJson(`goei-이어하기-${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}.json`, JSON.stringify(save));
+        downloadJson(`goei-resume-${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}.json`, JSON.stringify(save));
         manUi.info = '이어 하기 파일을 내려받기 시작했어요. 새 채팅 시작 화면의 「이어 하기」에서 이 파일을 고르세요.';
       } catch (error) {
         manUi.notice = `저장하지 못했어요: ${error instanceof Error ? error.message : String(error)}`;
