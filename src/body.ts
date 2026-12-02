@@ -2,6 +2,7 @@ import { clearUnsent, forgetWithdrawn, unsentShown, wasWithdrawn } from './host/
 import { chatCardsAt, refreshStatusContext, renderStatus, resetStatusContext, setRecordsOpener, setWikiOpener } from './host/statusview';
 import { openingShown, refreshOpeningHint, setOpeningHint, setRepickOpener, wantsOpeningHint } from './host/openinghint';
 import { hasStatusTag } from './core/world';
+import { carriedStatus } from './core/world/status';
 import { isSceneMessage, isUnsent, renderStartCards, renderUnsentMark, SCENE_MARK, START_MARK, stripSceneMark, stripStartCard, stripUnsentMark, UNSENT_MARK } from './core/dispatch';
 import { readPersona, readUser, USER_MARK } from './host/user';
 import { hasSceneCard, renderSceneCards } from './core/dispatch';
@@ -468,6 +469,7 @@ function statusShape({ chat }: ChatContext): StatusShape {
   const p = cfg.points !== 'off' ? readPoints(vars) : null;
   return {
     cols: usedCols(cfg),
+    ...(carriedStatus(vars) ? { carried: carriedStatus(vars) } : {}),
     wallet: w ? walletBalance(w, alive) : null,
     ...(w ? { recent: recentWalletLines(w, alive, walletRecentN(vars)) } : {}),
     ...(p ? { points: walletBalance(p, alive), recentPoints: recentPointLines(p, alive, walletRecentN(vars)) } : {}),

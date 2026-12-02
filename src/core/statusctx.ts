@@ -18,6 +18,8 @@ export interface StatusShape {
   points?: number | null;
   /** 최근 포인트 거래 줄 (「최근 거래 넘기기」와 같은 줄 수) */
   recentPoints?: string[];
+  /** 이어 하기로 받아 온 상태창 줄: 요청에 상태창 줄이 하나도 없을 때 직전 상태로 쓴다 (core/world/status.ts carriedStatus) */
+  carried?: string;
 }
 
 /** 직전 상태 블록의 머리 (지침 「메인 요청에 붙는 글」 STATUS.HEAD 절). 이미 넣은 블록도 이 머리로 알아본다 */
@@ -100,7 +102,7 @@ export function withIdentity(line: string, identity: string): string {
 export function withStatusBlock<M extends PromptMessage>(messages: M[], identity = '', shape?: StatusShape): M[] {
   const head = statusHead();
   if (messages.some((m) => typeof m?.content === 'string' && m.content.startsWith(head))) return messages;
-  const line0 = lastStatusLine(messages);
+  const line0 = lastStatusLine(messages) ?? (shape?.carried && findStatusTags(shape.carried).length ? shape.carried : null);
   const fieldCols = fieldsTold(messages, shape?.cols) ? undefined : shape?.cols;
   if (!line0) {
     // 첫 턴(상태창 줄이 아직 없음): 지난 줄은 없어도 장부 값은 넘긴다. 안 넘기면 모델이 잔고를 지어내(0) 장부가 그 값으로 맞춰졌다

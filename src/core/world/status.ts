@@ -148,6 +148,11 @@ function fieldsOf(inner: string): Omit<StatusTag, 'raw'> {
   return { date, time, weather, temp, place: rest[0] ?? '', ...tail(rest) };
 }
 
+/** 이어 하기로 받아 온 상태창 줄 (채팅 변수). 새 채팅에는 앞 응답이 없어 「마지막 상태창」을 읽을 글이 없다 —
+ *  그 채팅에 상태창이 든 응답이 생기기 전까지만 이 줄이 마지막 상태창 노릇을 한다 (core/saveload.ts 가 적는다) */
+export const CARRIED_STATUS_VAR = '$st_carried_status';
+export const carriedStatus = (vars: Record<string, unknown> | undefined | null): string => String(vars?.[CARRIED_STATUS_VAR] ?? '');
+
 /** 글 속 상태창 태그들 */
 export function findStatusTags(text: string): StatusTag[] {
   if (!hasStatusTag(text)) return [];

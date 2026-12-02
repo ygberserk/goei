@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 
 const dir = await mkdtemp(join(tmpdir(), 'goei-saveload-'));
 await build({
-  entryPoints: ['src/core/saveload.ts', 'src/core/people/types.ts', 'src/core/people/store.ts', 'src/core/people/affinity.ts', 'src/core/items.ts', 'src/core/wallet.ts', 'src/core/points.ts', 'src/core/orders.ts', 'src/core/homeshop.ts', 'src/core/world/turns.ts', 'src/core/world/output.ts', 'src/core/world/engine.ts', 'src/core/journal/store.ts'],
+  entryPoints: ['src/core/saveload.ts', 'src/core/people/types.ts', 'src/core/people/store.ts', 'src/core/people/affinity.ts', 'src/core/items.ts', 'src/core/wallet.ts', 'src/core/points.ts', 'src/core/orders.ts', 'src/core/homeshop.ts', 'src/core/world/turns.ts', 'src/core/world/output.ts', 'src/core/world/engine.ts', 'src/core/journal/store.ts', 'src/core/statusctx.ts', 'src/core/people/select.ts'],
   outdir: dir, outbase: 'src', bundle: true, platform: 'node', format: 'esm', outExtension: { '.js': '.mjs' }, logLevel: 'silent', loader: { '.txt': 'text' },
 });
 const mod = async (n) => import(pathToFileURL(join(dir, `core/${n}.mjs`)));
@@ -27,6 +27,8 @@ const TU = await mod('world/turns');
 const WO = await mod('world/output');
 const E = await mod('world/engine');
 const J = await mod('journal/store');
+const SC = await mod('statusctx');
+const SE = await mod('people/select');
 
 const msg = (role, data, chatId) => ({ role, data, chatId });
 /** 앞 채팅: 응답 c1·c2 가 살아 있고, c9 는 지워진 응답 */
@@ -177,4 +179,39 @@ test('세이브 파일: 대화 글은 담지 않는다. 다른 파일은 알려 
   assert.throws(() => SL.parseSave('{"a":1}'), SL.SaveError);
   assert.throws(() => SL.parseSave('글'), SL.SaveError);
   assert.throws(() => SL.parseSave(JSON.stringify({ kind: 'goei-save', v: 99, head: {}, vars: {} })), SL.SaveError);
+});
+
+test('상태창: 마지막 응답의 줄이 따라와, 응답이 없는 새 채팅의 첫 요청에 직전 상태로 들어가고 동행이 장면 인물로 잡힌다', () => {
+  const line = '[▣|2025.03.14|10:20 AM|☀️|12°C|서울 종로구 관리국 본부 로비|없음|쟈알디|없음|관리국/신입|140000]';
+  const chat = oldChat({});
+  chat.message[1].data += '\n[▣|2025.03.14|10:00 AM|☀️|12°C|옛 위치|없음|없음|없음|관리국/신입|140000]';
+  chat.message[3].data += '\n' + line;
+  const save = SL.buildSave(chat, deps());
+  assert.ok(!JSON.stringify(save).includes('둘째 응답'), '줄만 옮기고 응답 글은 안 옮긴다');
+  const next = SL.applySave(newChat(), SL.parseSave(JSON.stringify(save)));
+  const carried = next.scriptstate.$st_carried_status;
+  assert.equal(carried, line);
+  const req = [{ role: 'system', content: '지침' }, { role: 'user', content: '이어서 간다' }];
+  const out = SC.withStatusBlock(req, '', { cols: ['date', 'time', 'weather', 'temp', 'place', 'target', 'companions', 'deployed', 'identity', 'wallet'], wallet: 140000, carried });
+  const block = out.find((m) => m.content.startsWith(SC.statusHead()));
+  assert.ok(block && block.content.includes('서울 종로구 관리국 본부 로비') && block.content.includes('10:20 AM'), '직전 상태 블록에 받아 온 줄');
+  assert.equal(out.indexOf(block), 1, '마지막 사용자 메시지 앞');
+  // 응답에 상태창이 생기면 그 줄이 이긴다
+  const later = SC.withStatusBlock([{ role: 'assistant', content: '답\n[▣|2025.03.14|11:00 AM|☀️|12°C|새 위치|없음|없음|없음|관리국/신입|140000]' }, { role: 'user', content: '다음' }], '', { cols: ['date', 'time', 'place'], carried });
+  assert.ok(later.some((m) => m.content.includes('새 위치')) && !later.some((m) => m.content.includes('본부 로비')));
+  const store = { ...T.emptyStore(), people: { 쟈알디: { name: '쟈알디' } } };
+  const match = (t) => (t.includes('쟈알디') ? ['쟈알디'] : []);
+  assert.deepEqual(SE.scenePeople(next, store, match, { input: '이어서 간다' }), ['쟈알디'], '받아 온 줄의 동행');
+  // 이어 받은 채팅을 응답 없이 다시 저장해도 줄이 남는다
+  assert.equal(SL.buildSave(next, deps()).vars.$st_carried_status, line);
+});
+
+test('위키: 이 채팅에서 만든 문서가 따라오고, 새 채팅 로어북에 직접 넣은 항목은 그대로다', () => {
+  const doc = { key: '', comment: 'WIKI｜명일 아파트', content: '[NW_PRIVATE_BEGIN]\n<lightboard-namuwiki>글</lightboard-namuwiki>\n[NW_PRIVATE_END]' };
+  const chat = oldChat({}, { localLore: [doc, { key: 'x', comment: '내 메모', content: '앞 채팅의 내 로어북' }] });
+  const save = SL.parseSave(JSON.stringify(SL.buildSave(chat, deps())));
+  assert.deepEqual(save.wiki.map((e) => e.comment), ['WIKI｜명일 아파트'], '위키 문서만 담는다');
+  const mine = { key: '요약', comment: '수동 요약', content: '지금까지의 줄거리' };
+  const next = SL.applySave({ message: [], scriptstate: {}, localLore: [mine, { key: '', comment: 'WIKI｜옛 문서', content: 'x' }] }, save);
+  assert.deepEqual(next.localLore.map((e) => e.comment), ['수동 요약', 'WIKI｜명일 아파트']);
 });

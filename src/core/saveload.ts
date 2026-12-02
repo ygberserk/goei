@@ -25,6 +25,9 @@ import { UNLOCK_VAR } from './lore';
 import { LOOK_KEY } from './looks';
 import { GN_KEYFIG, GN_NICK, GN_RAW } from './gnet';
 import { PH } from './phone';
+import { CARRIED_STATUS_VAR, carriedStatus, findStatusTags } from './world/status';
+import { WIKI_PREFIX } from './wiki';
+import type { LoreEntry } from './types';
 
 export const SAVE_KIND = 'goei-save';
 export const SAVE_VERSION = 1;
@@ -58,6 +61,8 @@ export interface SaveFile {
   vars: Record<string, string>;
   /** 인물 기록 (없으면 빈 기록) */
   people: PeopleStore | null;
+  /** 이 채팅에서 만든 위키 문서 (채팅 로어북 항목 그대로) */
+  wiki: LoreEntry[];
 }
 
 /** 그대로 옮기는 채팅 변수: 시작할 때 고른 것 */
@@ -144,6 +149,9 @@ export function carryPeople(store: PeopleStore, chat: Chat): PeopleStore {
   return out;
 }
 
+/** 이 채팅에서 만든 위키 문서 (채팅 로어북의 위키 항목. 플레이어가 직접 넣은 로어북 항목은 담지 않는다) */
+const wikiEntries = (chat: Chat): LoreEntry[] => (Array.isArray(chat.localLore) ? (chat.localLore as LoreEntry[]) : []).filter((e) => String(e?.comment ?? '').startsWith(WIKI_PREFIX));
+
 // ── 담기 ──
 
 export interface SaveDeps {
@@ -185,6 +193,18 @@ export function buildSave(chat: Chat, deps: SaveDeps): SaveFile {
     { v: 1, items: reports.items.map((r) => { const { fromKey: _f, statusKey: _s, ...rest } = r; return { ...rest, anchor: '', idx: -1 }; }) },
   ));
 
+  // 상태창: 마지막 응답의 줄 하나 (날짜·시각·날씨·위치·동행·신분). 새 채팅에는 읽을 응답이 없어 줄째로 옮긴다
+  let status = carriedStatus(ss);
+  for (let i = (chat.message ?? []).length - 1; i >= 0; i--) {
+    const m = chat.message[i];
+    const tags = m?.role === 'char' ? findStatusTags(String(m.data ?? '')) : [];
+    if (tags.length) {
+      status = tags[tags.length - 1].raw.trim();
+      break;
+    }
+  }
+  if (status) vars[CARRIED_STATUS_VAR] = status;
+
   // 소지품
   const items = carryItems(readItems(ss), alive);
   if (str(ss[ITEMS_VAR])) Object.assign(vars, itemsVars(items));
@@ -224,6 +244,7 @@ export function buildSave(chat: Chat, deps: SaveDeps): SaveFile {
     turn,
     vars,
     people,
+    wiki: wikiEntries(chat),
   };
 }
 
@@ -247,7 +268,8 @@ export function parseSave(text: string): SaveFile {
   for (const [k, v] of Object.entries(s.vars as Record<string, unknown>)) if (k.startsWith('$') && (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')) vars[k] = String(v);
   if (!vars['$st_faction']) throw new SaveError('이어 하기 파일에 소속이 없어요.');
   const people = s.people && typeof s.people === 'object' && !Array.isArray(s.people) ? (s.people as PeopleStore) : null;
-  return { kind: SAVE_KIND, v: SAVE_VERSION, head: s.head as SaveHead, turn: Number.isSafeInteger(s.turn) ? (s.turn as number) : 0, vars, people };
+  const wiki = (Array.isArray(s.wiki) ? s.wiki : []).filter((e) => e && typeof e === 'object' && typeof e.content === 'string' && String(e.comment ?? '').startsWith(WIKI_PREFIX));
+  return { kind: SAVE_KIND, v: SAVE_VERSION, head: s.head as SaveHead, turn: Number.isSafeInteger(s.turn) ? (s.turn as number) : 0, vars, people, wiki };
 }
 
 /**
@@ -268,5 +290,8 @@ export function applySave(chat: Chat, save: SaveFile, base: ScriptState = {}): C
   const next: Chat = { ...chat, scriptstate: { ...(chat.scriptstate ?? {}), ...base, ...vars } };
   if (save.people) next[PEOPLE_KEY] = save.people;
   else delete next[PEOPLE_KEY];
+  // 위키 문서: 플레이어가 새 채팅 로어북에 넣어 둔 항목(요약 등)은 그대로 두고, 위키 항목만 파일 것으로 바꾼다
+  const own = (Array.isArray(chat.localLore) ? (chat.localLore as LoreEntry[]) : []).filter((e) => !String(e?.comment ?? '').startsWith(WIKI_PREFIX));
+  if (save.wiki.length || own.length !== (Array.isArray(chat.localLore) ? chat.localLore.length : 0)) next.localLore = [...own, ...save.wiki];
   return next;
 }
