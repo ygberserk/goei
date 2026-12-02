@@ -3,7 +3,7 @@
 import type { Chat } from '../types';
 import { messageText } from '../refs';
 import { keyRegex, nameEndsAt } from '../lore';
-import { findStatusTags } from '../world/status';
+import { carriedStatus, findStatusTags } from '../world/status';
 import { messageHash, messageKey } from './store';
 import type { PeopleStore } from './types';
 import { PP_DEFAULTS } from './settings';
@@ -68,8 +68,10 @@ export function scenePeople(chat: Chat, store: PeopleStore, match: (text: string
   for (const t of recent) for (const n of match(t)) push(n);
   // 상태창 동행 칸 (마지막 응답)
   const lastBot = [...list].reverse().find((m) => m.role === 'char');
-  if (lastBot) {
-    const tags = findStatusTags(String(lastBot.data ?? ''));
+  // 응답이 아직 없는 이어 하기 채팅: 받아 온 상태창 줄의 동행
+  const statusText = lastBot ? String(lastBot.data ?? '') : carriedStatus(chat.scriptstate);
+  if (statusText) {
+    const tags = findStatusTags(statusText);
     for (const c of tags.at(-1)?.companions ?? []) for (const n of match(c)) push(n);
   }
   return out.slice(0, o.max ?? Number(PP_DEFAULTS.scene_max));

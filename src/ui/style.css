@@ -5726,3 +5726,16 @@ button.it-avbtn:hover { background: color-mix(in srgb, var(--signal) 6%, transpa
   /* 임무: 오른쪽 편성 칸을 조금 좁혀 지도 몫을 늘린다 */
   .gx-field { grid-template-columns: minmax(0, 1fr) minmax(280px, 300px); gap: 14px; }
 }
+
+/* 시작 화면 「이어 하기」: 머리줄 단추(글자 단추라 폭은 글자만큼)와 파일 고르는 창 */
+.gx-head-act > .gx-x.gx-resume-btn { width: auto; padding: 0 14px; font-size: 14px; font-weight: 700; white-space: nowrap; }
+.gx-resume-card { align-items: stretch; width: 380px; }
+.gx-resume-note { margin: 0; font-size: 14px; line-height: 1.55; color: var(--sub); }
+.gx-resume-pick { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.gx-resume-pick .gx-muted { min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+.gx-resume-file { cursor: pointer; flex: none; }
+.gx-resume-list { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel2); font-size: 14px; }
+.gx-resume-list dt { color: var(--dim); }
+.gx-resume-list dd { margin: 0; text-align: right; }
+.gx-resume-card .gx-err { margin: 0; }
+.gx-resume-btns { justify-content: flex-end; }

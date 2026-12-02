@@ -26,6 +26,9 @@ export function readManifest(lore: LoreEntry[] | undefined): Manifest | null {
 
 export type ChatPhase = 'fresh' | 'staged' | 'started';
 
+/** 이어 하기(core/saveload.ts)로 시작한 채팅 표시 ('1'). 시작 화면의 「이어 하기」가 적는다 */
+export const RESUMED_VAR = '$st_resumed';
+
 /** 커스텀 임무 첫 장면 지시문이나 보내지 못한 직접 입력, 또는 플러그인이 넣은 첫 장면만 놓인 채팅 (다시 고를 수 있다).
  *  waiting: 본편 응답을 기다리는 중. 그때 놓인 유저 글은 이미 보낸 것이라 다시 고르지 않는다 (요청 도중 채팅을 저장하면 응답이 사라지거나 엉뚱한 곳에 붙는다).
  *  기다림이 끝났는데 답이 없으면(요청 실패) 다시 고를 수 있다 */
@@ -43,6 +46,8 @@ export const sceneStaged = (chat: Chat): boolean => (chat.message ?? []).length 
 /** fresh: 아직 선택 없음, staged: 선택했지만 첫 전송 전 (다시 고를 수 있음), started: 대화 진행 중 (waiting: unsentOpening) */
 export function chatPhase(chat: Chat, waiting = false): ChatPhase {
   if ((chat.message ?? []).length > 0 && !unsentOpening(chat, waiting)) return 'started';
+  // 이어 하기로 시작한 채팅: 메시지가 아직 없어도 앞 채팅의 상태를 이미 받았으니 진행 중이다 (다시 고르면 받은 상태가 덮인다)
+  if (chat.scriptstate?.[RESUMED_VAR] === '1' && isFaction(chat.scriptstate?.['$st_faction'])) return 'started';
   return isFaction(chat.scriptstate?.['$st_faction']) ? 'staged' : 'fresh';
 }
 

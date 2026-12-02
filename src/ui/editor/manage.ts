@@ -10,7 +10,9 @@ import { tokenizerName } from '../../core/tokenizer';
 import { storedWikiPack } from '../../core/wiki';
 import { advValue } from '../../core/advanced';
 import { checkWikiPackOld, dropTokenizer, dropWikiPack, installTokenizer, installWikiPack, wikiPackOld } from '../../host/install';
-import { clearDiag, loadDiag, type DiagRun } from '../../host/people';
+import { clearDiag, livePeopleStore, loadDiag, type DiagRun } from '../../host/people';
+import { buildSave } from '../../core/saveload';
+import { WALLET_START_DEFAULT } from '../../core/wallet';
 import { peopleDiagPane } from '../people';
 import { clearTrace, loadTrace, onTraceChange } from '../../host/trace';
 import { tracePage, traceUi } from './trace';
@@ -186,6 +188,10 @@ function backupPage(ctx: ChatContext, canChat: boolean): string {
       ${defRow('기본값 불러오기', canChat ? '저장해 둔 기본값을 지금 채팅에 가져와요.' : '채팅을 시작한 뒤에 쓸 수 있어요. 새 채팅은 기본값으로 시작해요.', 'load', '불러오기', !canChat)}
       ${defRow('초기화', '지금 채팅의 설정과 저장해 둔 기본값, 고친 지침, 고친 세계(카드 명부)를 플러그인 원래 값으로 되돌려요. 상황판 켜기·끄기와 추가 규칙은 그대로 둬요.', 'reset', '초기화', !canChat)}
     </div></section>${mainDefaultsConfirm(ctx)}${settingsNotices()}`;
+  // 이어 하기 (사용자 2026-12-02): 이 채팅의 진행 상태를 파일로. 새 채팅 시작 화면 「이어 하기」가 읽는다 (core/saveload.ts). 설정 내보내기와는 다른 파일
+  const resume = `<section class="ps-group"><h3>이어 하기</h3><div class="ps-rows">${row('이어 하기 저장', `<button class="gx-mini" data-action="man-resume-save" ${canChat ? '' : 'disabled'}>파일로 저장</button>`, canChat
+    ? '지금 채팅의 진행 상태(상황판·인물 기록·소지품·잔고·일지·주문)를 파일 하나로 저장해요. 새 채팅 시작 화면의 「이어 하기」에서 이 파일을 고르면 그 상태로 시작해요. 대화 글은 들어가지 않아요.'
+    : '채팅을 시작한 뒤에 쓸 수 있어요.')}</div></section>`;
   // 에셋용 사본 (사용자 2026-11-15): 카드 로어북을 읽는 다른 플러그인용. 이 플러그인은 읽지 않는다 (core/world/assetcopy.ts)
   const copyNow = ctx.char.assetCopy ?? [];
   const copyN = assetCopyCount(copyNow);
@@ -197,6 +203,7 @@ function backupPage(ctx: ChatContext, canChat: boolean): string {
   return `<div class="gw-page gw-set">${head('', '저장·불러오기', '설정은 고치는 즉시 저장돼요. 여기서는 기본값을 저장·불러오기·초기화하고, 설정을 글(JSON)로 내보내고 가져와요.')}
     <div class="gx-settings gw-setbody">
     ${defaults}
+    ${resume}
     <section class="ps-group"><h3>내보내기·가져오기</h3><p class="ps-note">들어가는 것: 화면·이미지 설정, 기본값(상황판·괴이 발생·괴담넷·괴담톡·위키·인물·일지·가계부·상태창 칸·생성 공통), 고친 지침·추가 규칙·이미지 지침, 그리고 이 카드의 세계 편집(요원·조직·괴이·파밍·부록·세력 관계·명부). 바꾸지 않아 원래 값 그대로인 항목은 적지 않아요. 채팅 안에 든 기록(상황판·인물 기록·일지)은 Risu 채팅 백업에 들어 있어요.</p><div class="ps-rows">
       <div class="ps-row"><div class="ps-label"><b>내보내기</b><small>위 설정 전부를 JSON 글 하나로. 복사해서 메모장 같은 곳에 두세요. 바꾸지 않은 항목은 기본값이라 적히지 않아요.</small></div>
         <div class="ps-ctl"><span class="gw-tokens">${kb(json.length)}</span><button class="gx-mini" data-action="man-copy">${ICONS.copy}복사</button><button class="gx-mini" data-action="man-download">내려받기</button></div></div>
@@ -358,6 +365,19 @@ export async function manageAction(action: string, root: HTMLElement | null, ctx
         manUi.info = '내려받기를 시작했어요. 안 되면 「복사」로 글을 옮기세요.';
       } catch (error) {
         manUi.notice = `내려받지 못했어요: ${error instanceof Error ? error.message : String(error)}`;
+      }
+      return true;
+    }
+    case 'man-resume-save': {
+      if (!ctx || !canChat) return true;
+      try {
+        const save = buildSave(ctx.chat, { people: livePeopleStore(ctx.chat, ctx.char.globalLore), plugin: PLUGIN_VERSION, walletStart: getPrefs().walletStart ?? WALLET_START_DEFAULT });
+        const d = new Date();
+        const p2 = (n: number) => String(n).padStart(2, '0');
+        downloadJson(`goei-resume-${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}.json`, JSON.stringify(save));
+        manUi.info = '이어 하기 파일을 내려받기 시작했어요. 새 채팅 시작 화면의 「이어 하기」에서 이 파일을 고르세요.';
+      } catch (error) {
+        manUi.notice = `저장하지 못했어요: ${error instanceof Error ? error.message : String(error)}`;
       }
       return true;
     }

@@ -60,6 +60,8 @@ export const itemEditOn = (vars: Record<string, unknown> | undefined) => vars?.[
 export type ItemFrom = 'store' | 'story' | 'manual';
 
 export interface Item {
+  /** 이어 하기로 옮긴 물건: 앞 채팅에서 얻은 때 「YYYY.MM.DD HH:MM」 */
+  rpWhen?: string;
   id: string;
   /** 이름 (≤30). 같은 이름이 또 들어오면 새 줄 대신 설명만 갱신 */
   name: string;
@@ -133,6 +135,8 @@ export type ItemLogBy = 'story' | 'manual' | 'use' | 'store';
 
 /** 사용·처분 기록 한 줄 (화면 「기록」·찾기). 상한 없음, 저장 안전용 줄 상한(설정, 기본 400줄) */
 export interface ItemLog {
+  /** 이어 하기로 옮긴 줄: 앞 채팅에서의 때 「YYYY.MM.DD HH:MM」 (기준 응답이 없어 화면이 때를 찾을 글이 없다) */
+  rpWhen?: string;
   id: string;
   name: string;
   what: ItemLogWhat;

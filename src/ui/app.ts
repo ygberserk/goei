@@ -5,8 +5,11 @@ import { factionList, PLAYER_FM, playerScenario, scenesOf } from '../core/factio
 import { agentScene } from '../core/scenes';
 import { setOpeningHint } from '../host/openinghint';
 import { NavHistory, type RecordsNav } from '../core/navhist';
-import { applyStart, chatPhase, currentChoice, effectiveFaction, planStart, readManifest, StartError } from '../core/start';
+import { applyStart, chatPhase, currentChoice, effectiveFaction, emptyGreeting, planStart, readManifest, RESUMED_VAR, StartError, unsentOpening } from '../core/start';
+import { applySave } from '../core/saveload';
+import { resetResume, resumeButton, resumeFile, resumePopup, resumeUi } from './resume';
 import { isGoeiLore } from '../core/install';
+import { carriedStatus } from '../core/world/status';
 import { refreshInstall } from './editor/install';
 import type { Faction, FactionCode, LangCode, LoreEntry, Manifest } from '../core/types';
 import {
@@ -579,6 +582,7 @@ function ensureRoot(): HTMLElement {
     // 아바타 창은 상점 판매 화면 위에도 뜬다: 맨 위 창부터 닫는다 (전수점검 보통-71: 아바타 창 대신 상점이 닫혔다)
     // 아바타 창·인터넷 로그인 창은 상태로 떠 있다: 상태를 닫아야 다음 그리기에 다시 안 뜬다 (전수검사 11-13)
     if (lookUi.open) return void handle('look-close');
+    if (resumeUi.open) return void handle('resume-close');
     // 상점 팝업: 상세 → 폰 서랍 → 팝업 순으로 하나씩 닫는다
     if (view.kind === 'started' && shopUi.open) return void handle(shopUi.detail ? 'shop-detail-close' : shopUi.drawer ? 'shop-drawer' : 'shop-close');
     if (view.kind === 'started' && inBrowser() && br.login) return void handle('br-login');
@@ -598,6 +602,8 @@ function ensureRoot(): HTMLElement {
 function panelChange(el: HTMLSelectElement): void {
   // 큰 수 칸(setrow.ts numTxt)은 자릿점을 찍어 보이므로 보낼 때 뗀다
   const val = el?.classList?.contains('adv-val') ? el.value.replace(/[,\s]/g, '') : el?.value;
+  // 이어 하기 파일: 값이 아니라 고른 파일을 읽는다
+  if (el?.dataset?.change === 'resume-file') return void resumeFile(el as unknown as HTMLInputElement).then(() => render());
   if (el?.dataset?.change) void run(el.dataset.change, el.dataset.key ? `${el.dataset.key}=${val}` : val);
 }
 
@@ -1148,6 +1154,14 @@ async function handle(action: string, value?: string): Promise<void> {
     await savePrefs((p) => ({ ...p, editorWidth: Math.max(50, Math.min(100, Number(value) || 90)) }));
     return render();
   }
+  if (action === 'resume-keep') return;
+  if (action === 'resume-open' || action === 'resume-close') {
+    if (view.kind !== 'picker') return;
+    resetResume();
+    resumeUi.open = action === 'resume-open';
+    return render();
+  }
+  if (action === 'resume-go') return resumeStart();
   if (action === 'prefs-open' || action === 'prefs-close') {
     // 시작 전 「새 채팅 기본 설정」: 설정 창을 연다 (패널 안 설정 탭은 없앴다)
     resetSettings();
@@ -1488,6 +1502,43 @@ async function handle(action: string, value?: string): Promise<void> {
       return refresh();
     case 'world-on':
       return turnWorldOn();
+  }
+}
+
+/** 「이어 하기」: 고른 파일의 상태를 이 채팅에 덮고 바로 진행 중 화면으로 간다. 첫 장면·시작 소지품은 넣지 않는다 (앞 채팅 것을 그대로 받는다) */
+async function resumeStart(): Promise<void> {
+  const save = resumeUi.save;
+  if (view.kind !== 'picker' || !save) return;
+  const { ctx, manifest } = view;
+  const lore = ctx.char.globalLore ?? [];
+  if (!factionList(lore).some((f) => f.code === save.vars['$st_faction'])) {
+    resumeUi.notice = '이 봇에 없는 소속으로 저장한 파일이에요.';
+    return render();
+  }
+  busy = true;
+  resumeUi.notice = '';
+  render();
+  try {
+    const fm = emptyGreeting(manifest, ctx.char.alternateGreetings?.length ?? 0);
+    if (fm < 0) throw new StartError('이 카드에 빈 첫 장면이 없어요. 설치·업데이트에서 인사말을 다시 심어 주세요.');
+    const saved = await updateChatOf(ctx, (chat) => {
+      if (chatPhase(chat, isWaiting()) === 'started') throw new StartError(isWaiting() ? WAIT_SEND_NOTE : '그새 대화가 시작됐어요. 새 채팅에서 다시 해 주세요.');
+      // 시작과 같은 빈 값 위에 파일 값을 얹는다. 앞서 골라 넣어 둔 첫 장면은 뺀다
+      const base = { ...basicVars(basicDefaults(lore)), ...worldVarsOf(worldDefaults(lore)), $st_fixed_theme: getPrefs().theme ?? 'dark', ...(getPrefs().vars ?? {}), $seed_lore: '', $seed_inputs: '0', [RESUMED_VAR]: '1' };
+      return { ...applySave({ ...chat, message: unsentOpening(chat, isWaiting()) ? [] : (chat.message ?? []) }, save, base), fmIndex: fm };
+    });
+    if (!saved) throw new StartError('저장하지 못했어요.');
+    setOpeningHint(null);
+    busy = false;
+    repick = false;
+    resetResume();
+    settingsUi.scope = 'chat';
+    pickerPrefs = false;
+    return refresh();
+  } catch (error) {
+    busy = false;
+    resumeUi.notice = error instanceof StartError ? error.message : `시작하지 못했어요: ${error instanceof Error ? error.message : String(error)}`;
+    return render();
   }
 }
 
@@ -2031,7 +2082,7 @@ function body(): string {
     case 'opening':
       return `${header('커스텀 임무 · 첫 장면 고르기', '<button class="gx-x" data-action="repick" aria-label="시작 설정 다시 고르기">' + ICONS.back + '</button>')}<div class="gx-content">${missionTab(view.ctx, true, notice, busy)}</div>`;
     case 'picker':
-      return `${header(view.staged ? '다시 고르기' : '새 작전 준비', `<button class="gx-x" data-action="prefs-open" aria-label="설정">${ICONS.settings}${hasUpdate(view.ctx) ? '<span class="gx-xdot" aria-label="새 버전"></span>' : ''}</button>`, view.staged ? '첫 전송 전까지 다시 고를 수 있어요' : '')}<div class="gx-content">${updateBanner(view.ctx)}${picker()}</div>${lookPopup(draft.look ?? '')}`;
+      return `${header(view.staged ? '다시 고르기' : '새 작전 준비', `${resumeButton()}<button class="gx-x" data-action="prefs-open" aria-label="설정">${ICONS.settings}${hasUpdate(view.ctx) ? '<span class="gx-xdot" aria-label="새 버전"></span>' : ''}</button>`, view.staged ? '첫 전송 전까지 다시 고를 수 있어요' : '')}<div class="gx-content">${updateBanner(view.ctx)}${picker()}</div>${lookPopup(draft.look ?? '')}${resumePopup(view.ctx.char.globalLore, busy)}`;
   }
 }
 
@@ -2316,7 +2367,7 @@ function idCard(ctx: ChatContext, foldable = false): string {
   const f = code ? findFaction(code, facs) : undefined;
   const img = f ? imageUrl(ctx.char, factionPic(ctx.char, f)) : null;
   const w = worldOn(ctx.chat) ? readWorld(ctx.chat) : null;
-  const st = lastStatusFields((ctx.chat.message ?? []).filter((m) => m.role === 'char').slice(-6).map((m) => m.data));
+  const st = lastStatusFields(statusTexts(ctx));
   const time = (w ? clock(w.minute) : '') || [st?.date, st?.time].filter(Boolean).join(' ');
   const weather = [st?.weather, st?.temp].filter(Boolean).join(' ');
   // 소속 사진 패널: 맨 위 소속 이름 한 줄, 가로줄 아래 위치·목표 한 줄씩, 맨 아래 왼쪽 날짜·시각 / 오른쪽 날씨·온도 (원본 v0.16.22 구조 그대로.
@@ -2447,8 +2498,11 @@ function board(ctx: ChatContext): string {
   </main>`;
 }
 
+/** 마지막 상태창을 찾을 글: 이어 하기로 받아 온 줄(맨 앞, 응답에 상태창이 생기면 밀린다) + 최근 응답 */
+const statusTexts = (ctx: ChatContext): string[] => [carriedStatus(ctx.chat.scriptstate), ...(ctx.chat.message ?? []).filter((m) => m.role === 'char').slice(-6).map((m) => m.data)];
+
 /** 상황판 CCTV·상세 창 시각: 최근 상태 줄의 날짜·시각 */
 function boardClock(ctx: ChatContext): string {
-  const st = lastStatusFields((ctx.chat.message ?? []).filter((m) => m.role === 'char').slice(-6).map((m) => m.data));
+  const st = lastStatusFields(statusTexts(ctx));
   return [st?.date, st?.time].filter(Boolean).join(' ');
 }

@@ -7,7 +7,8 @@ import { aliveAnchors, formatDelta, formatWon, liveWallet, readWallet, walletBal
 import { formatPoints, readPoints } from '../core/points';
 import type { Wallet } from '../core/wallet';
 import { colConfig } from '../core/world/statuscols';
-import { findStatusTags, statusClock24 } from '../core/world/status';
+import { carriedStatus, findStatusTags, statusClock24 } from '../core/world/status';
+import type { ChatMessage } from '../core/types';
 import { getPrefs } from '../core/settings';
 import { messageKey } from '../core/people/store';
 import { ICONS } from './icons';
@@ -48,11 +49,14 @@ function datesOf(ctx: ChatContext): { at: Map<string, string>; time: Map<string,
   const time = new Map<string, string>();
   let cur = '';
   let curTime = '';
-  (ctx.chat.message ?? []).forEach((m, i) => {
+  // 이어 하기로 받아 온 상태창 줄이 맨 앞 (응답이 아직 없을 때의 「오늘」)
+  [{ data: carriedStatus(ctx.chat.scriptstate) }, ...(ctx.chat.message ?? [])].forEach((m, n) => {
+    const i = n - 1;
     const tags = findStatusTags(String((m as { data?: unknown }).data ?? ''));
     if (tags.length) { cur = tags[tags.length - 1].date.trim() || cur; curTime = statusClock24(tags[tags.length - 1].time) || curTime; } // 시각은 24시간 「HH:MM」 (소지품 창과 같게, 눌러-보통-22)
-    at.set(messageKey(m, i), cur);
-    time.set(messageKey(m, i), curTime);
+    if (i < 0) return;
+    at.set(messageKey(m as ChatMessage, i), cur);
+    time.set(messageKey(m as ChatMessage, i), curTime);
   });
   return { at, time, today: cur };
 }
@@ -88,9 +92,9 @@ function rowsOf(ctx: ChatContext): { rows: Row[]; today: string; start: number }
   const rows = live.map((e) => {
     bal += e.amount;
     // 기준 메시지가 없는 수동 수정은 앞 거래 날짜에 붙인다
-    const date = e.anchor ? at.get(e.anchor) ?? '' : last;
+    const date = e.anchor ? at.get(e.anchor) ?? '' : e.rpDay ?? last;
     last = date;
-    return { e, after: bal, date, time: e.anchor ? time.get(e.anchor) ?? '' : '' };
+    return { e, after: bal, date, time: e.anchor ? time.get(e.anchor) ?? '' : e.rpTime ?? '' };
   });
   return { rows, today, start: w.start };
 }
