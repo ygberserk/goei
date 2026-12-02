@@ -17,7 +17,8 @@ import {
   type Item, type ItemEquip, type ItemLog, type Items, type ItemUse, type MallPaid,
 } from '../core/items';
 import { MALL_NAME } from '../core/malls';
-import { findStatusTags } from '../core/world/status';
+import { carriedStatus, findStatusTags } from '../core/world/status';
+import type { ChatMessage } from '../core/types';
 import { splitIconWord } from '../core/iconmatch';
 import { messageKey } from '../core/people/store';
 import { drawerBox, drawerHtml } from './drawer';
@@ -104,7 +105,9 @@ const usableNow = (ctx: ChatContext, it: Item): boolean => canUse(it) && !needsE
 function whenOf(ctx: ChatContext): When {
   const at = new Map<string, string>();
   let cur = '';
-  (ctx.chat.message ?? []).forEach((m, i) => {
+  // 이어 하기로 받아 온 상태창 줄이 맨 앞 (응답이 아직 없을 때의 「지금」)
+  [{ data: carriedStatus(ctx.chat.scriptstate) }, ...(ctx.chat.message ?? [])].forEach((m, n) => {
+    const i = n - 1;
     const tags = findStatusTags(String((m as { data?: unknown }).data ?? ''));
     if (tags.length) {
       const t = tags[tags.length - 1];
@@ -113,7 +116,7 @@ function whenOf(ctx: ChatContext): When {
       const next = [date, statusClock24(t.time)].filter(Boolean).join(' ');
       if (next) cur = next;
     }
-    at.set(messageKey(m, i), cur);
+    if (i >= 0) at.set(messageKey(m as ChatMessage, i), cur);
   });
   return { at, last: cur };
 }
@@ -126,7 +129,7 @@ const realOf = (iso: string) => {
   return `${g('year')}.${g('month')}.${g('day')} ${g('hour')}:${g('minute')}`;
 };
 /** 줄의 때: 기준 메시지의 RP 날짜·시각 → 없으면(직접 넣기·버리기) 마지막 RP 시각 → 상태창이 없으면 현실 시각 */
-const whenLabel = (w: When, anchor: string, iso: string) => (anchor ? w.at.get(anchor) : '') || w.last || realOf(iso);
+const whenLabel = (w: When, anchor: string, iso: string, rp = '') => (anchor ? w.at.get(anchor) : rp) || w.last || realOf(iso);
 /** 값: 원으로 치른 값 · 원이 아닌 대가 (물건으로만 치른 것은 「₩ 0」 대신 그 대가, 전수점검 사소-27 — 획득 기록 paidNote 와 같은 셈) */
 /** 쇼핑몰에서 치른 것 (화면 글, 2026-11-22 사용자): 「₩ 1,500,000 · 우주 쇼핑몰 입금」「1,200 P · 백일몽 포인트몰」「₩ 3,000,000 · 우주 쇼핑몰 선납 완료」. 흥정으로 붙은 다른 대가는 「+ 대가」.
  *  본편에 가는 영어 글은 따로 지침 MALL.PAID.* 로 만든다 (core/items.ts mallPaidText) */
@@ -136,7 +139,7 @@ export const mallPaidLabel = (p: MallPaid): string => {
   return `${amount} · ${[MALL_NAME[p.mall], MALL_PAID_HOW[p.by]].filter(Boolean).join(' ')}${p.pay ? ` + ${p.pay}` : ''}`;
 };
 export const itemPaidLine = (it: Item): string => it.mallPaid ? mallPaidLabel(it.mallPaid) : [Number.isSafeInteger(it.price) && (it.price! > 0 || !it.paidWith) ? `₩ ${it.price!.toLocaleString('en-US')}` : '', it.paidWith ?? ''].filter(Boolean).join(' + ');
-const sourceLine = (it: Item, w: When) => [FROM_NAME[it.from], whenLabel(w, it.anchor, it.at), itemPaidLine(it)].filter(Boolean).join(' · ');
+const sourceLine = (it: Item, w: When) => [FROM_NAME[it.from], whenLabel(w, it.anchor, it.at, it.rpWhen), itemPaidLine(it)].filter(Boolean).join(' · ');
 
 /** 이 채팅의 「사용」 자리 (이미 보낸 턴의 것은 비어 보인다) */
 export function useQueue(ctx: ChatContext): ItemUse[] {
@@ -349,14 +352,14 @@ function logList(ctx: ChatContext): string {
   const w = whenOf(ctx);
   const pic = (l: ItemLog) => itemPic(l);
   const row = (l: ItemLog) => {
-    const when = whenLabel(w, l.anchor, l.at);
+    const when = whenLabel(w, l.anchor, l.at, l.rpWhen);
     const sub = [BY[l.by] ?? l.by, l.what === 'use' && (l.n ?? 1) > 1 ? `×${l.n}` : '', l.mallPaid ? mallPaidLabel(l.mallPaid) : l.note, l.quote ? `「${l.quote}」` : ''].filter(Boolean).join(' · ');
     return `<li class="gx-wt-row"><div class="gx-wt-main"><span class="it-ic">${pic(l)}</span><span class="gx-wt-memo"><b>${esc(l.name)} <em class="it-what ${l.what === 'get' ? 'get' : 'out'}">${logWhatLabel(l)}</em></b><small>${esc(sub)}</small></span><span class="gx-wt-amt"><small>${esc(when.split(' ')[1] ?? when)}</small></span></div></li>`;
   };
   // RP 날짜별 묶음 (가계부처럼). 같은 날은 한 묶음, 묶음 머리에 획득·사용 수
   const groups: { day: string; rows: ItemLog[] }[] = [];
   for (const l of rows) {
-    const day = dayOf(whenLabel(w, l.anchor, l.at));
+    const day = dayOf(whenLabel(w, l.anchor, l.at, l.rpWhen));
     const g = groups[groups.length - 1];
     if (g && g.day === day) g.rows.push(l);
     else groups.push({ day, rows: [l] });

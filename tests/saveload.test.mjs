@@ -60,6 +60,7 @@ test('소지품: 살아 있는 물건만, 남은 횟수 그대로, 판·치운·
   const chat = oldChat({ ...I.itemsVars(items) });
   const before = I.liveItemsOf(I.readItems(chat.scriptstate), chat);
   const next = move(chat);
+  assert.deepEqual(I.readItems(next.scriptstate).log.filter((l) => !l.id.startsWith('lg_carry_')).map((l) => l.id), ['l1'], '살아 있는 기록 줄은 따라오고 지워진 응답의 줄은 빠진다');
   const it = I.readItems(next.scriptstate);
   const after = I.liveItemsOf(it, next);
   assert.deepEqual(after.map((e) => e.name).sort(), before.map((e) => e.name).sort());
@@ -73,7 +74,7 @@ test('소지품: 살아 있는 물건만, 남은 횟수 그대로, 판·치운·
   assert.ok(!it.list.some((e) => e.name === '판 물건' || e.name === '지워진 응답의 물건'));
 });
 
-test('가계부·포인트: 지금 잔액이 시작 금액이 되고 거래 줄은 비운다', () => {
+test('가계부·포인트: 살아 있는 거래 줄이 줄째로 따라오고 잔고가 같다 (지워진 응답의 줄은 빠진다)', () => {
   const wallet = { start: 100000, log: [
     { id: 'w1', anchor: 'c1', amount: -3000, memo: '택시', src: 'story', at: '' },
     { id: 'w2', anchor: 'c9', amount: -50000, memo: '지워진 응답의 지출', src: 'story', at: '' },
@@ -83,7 +84,8 @@ test('가계부·포인트: 지금 잔액이 시작 금액이 되고 거래 줄�
   const chat = oldChat({ ...W.walletVars(wallet), ...P.pointsVars(points) });
   const next = move(chat);
   assert.equal(W.walletBalance(W.readWallet(next.scriptstate), W.aliveAnchors(next)), 97500);
-  assert.equal(W.readWallet(next.scriptstate).log.length, 0);
+  assert.deepEqual(W.liveWallet(W.readWallet(next.scriptstate), W.aliveAnchors(next)).map((e) => e.memo), ['택시', '직접'], '새 채팅에서 살아 있는 줄로 읽힌다');
+  assert.deepEqual(P.readPoints(next.scriptstate).log.map((e) => e.memo), ['실적']);
   assert.equal(W.walletBalance(P.readPoints(next.scriptstate), W.aliveAnchors(next)), 120);
 });
 
@@ -214,4 +216,21 @@ test('위키: 이 채팅에서 만든 문서가 따라오고, 새 채팅 로어�
   const mine = { key: '요약', comment: '수동 요약', content: '지금까지의 줄거리' };
   const next = SL.applySave({ message: [], scriptstate: {}, localLore: [mine, { key: '', comment: 'WIKI｜옛 문서', content: 'x' }] }, save);
   assert.deepEqual(next.localLore.map((e) => e.comment), ['수동 요약', 'WIKI｜명일 아파트']);
+});
+
+test('줄의 때: 거래·소지품 기록에 앞 채팅에서의 날짜·시각이 적혀 온다 (새 채팅에는 그때의 응답이 없다)', () => {
+  const wallet = { start: 1000, log: [{ id: 'w1', anchor: 'c1', amount: -300, memo: '택시', src: 'story', at: '' }, { id: 'w3', anchor: '', amount: 5, memo: '직접', src: 'manual', at: '' }, { id: 'w2', anchor: 'c2', amount: -1, memo: '껌', src: 'story', at: '' }] };
+  const items = { list: [item('a', '손전등', 'c2')], log: [{ id: 'l1', name: '손전등', what: 'get', by: 'story', anchor: 'c2', at: '' }] };
+  const chat = oldChat({ ...W.walletVars(wallet), ...I.itemsVars(items) });
+  chat.message[1].data += '\n[▣|2025.03.14|10:00 AM|☀️|12°C|로비|없음|없음|없음|관리국/신입|1000]';
+  chat.message[3].data += '\n[▣|2025.03.15|01:20 PM|☀️|12°C|로비|없음|없음|없음|관리국/신입|700]';
+  const next = move(chat);
+  assert.deepEqual(W.readWallet(next.scriptstate).log.map((e) => [e.memo, e.rpDay, e.rpTime ?? '']), [['택시', '2025.03.14', '10:00'], ['직접', '2025.03.14', ''], ['껌', '2025.03.15', '13:20']]);
+  const it = I.readItems(next.scriptstate);
+  assert.equal(it.log[0].rpWhen, '2025.03.15 13:20');
+  assert.equal(it.list[0].rpWhen, '2025.03.15 13:20');
+  // 이어 받은 채팅을 다시 저장해도 때가 남는다
+  const again = SL.applySave(newChat(), SL.parseSave(JSON.stringify(SL.buildSave(next, deps()))));
+  assert.equal(W.readWallet(again.scriptstate).log[0].rpDay, '2025.03.14');
+  assert.equal(I.readItems(again.scriptstate).log[0].rpWhen, '2025.03.15 13:20');
 });

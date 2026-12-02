@@ -24,6 +24,9 @@ export interface WalletEntry {
   /** 필드 거래: 장면 이름·필드 시각 (게임이 넘김) */
   place?: string;
   time?: string;
+  /** 이어 하기로 옮긴 줄: 앞 채팅에서 이 거래가 있던 때의 상태창 날짜·시각 (기준 응답이 없어 화면이 날짜를 찾을 글이 없다) */
+  rpDay?: string;
+  rpTime?: string;
   at: string;
 }
 

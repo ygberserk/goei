@@ -30,6 +30,8 @@ const read = (st) => {
     messages: st.message.length,
     items: I.readItems(st.scriptstate).list.filter((e) => !e.outHow && (!e.anchor || alive.has(e.anchor))).map((e) => `${e.name}×${e.uses ?? ''}`).sort(),
     balance: W.walletBalance(W.readWallet(st.scriptstate, 0), alive),
+    walletLog: W.liveWallet(W.readWallet(st.scriptstate, 0), alive).map((e) => `${e.memo}:${e.amount}`),
+    itemLog: I.readItems(st.scriptstate).log.filter((l) => !l.anchor || alive.has(l.anchor)).map((l) => `${l.what}:${l.name}`),
     people: Object.keys(ppl).sort(),
     peopleEntries: Object.values(ppl).reduce((n, p) => n + Object.values(p.slots ?? {}).reduce((m, l) => m + l.length, 0), 0),
   };
@@ -44,7 +46,7 @@ try {
   const st3 = await t.chatState(true);
   const lastStatus = [...st3.message].reverse().map((m) => (String(m.data).match(/\[▣\|[^\n]*\]/) ?? [])[0]).find(Boolean) ?? '';
   const sv = lastStatus.slice(1, -1).split('|');
-  await turn(t, { prose: '쟈알디가 무전기를 내려놓았다.\n\n"명일 아파트는 격리 끝났다. 수고했어."', mutate: (w) => w.map((x) => (x.startsWith('[AN|') && x.includes('명일 아파트') ? x.replace('|활성|', '|격리|') : x)) }, null, '현장 정리를 지켜본다.');
+  await turn(t, { prose: '쟈알디가 무전기를 내려놓았다.\n\n"명일 아파트는 격리 끝났다. 수고했어. 택시비 3,000원은 네가 냈지."', status: { balance: '137000' }, mutate: (w) => w.map((x) => (x.startsWith('[AN|') && x.includes('명일 아파트') ? x.replace('|활성|', '|격리|') : x)) }, null, '현장 정리를 지켜본다.');
   const oldSt = await t.chatState(true);
   out.old = { ...read(oldSt), board: boardOf(await world(t)), lastStatusBefore: lastStatus };
   // ── 파일 만들기 (저장 단추가 부를 함수 그대로)
@@ -84,9 +86,12 @@ try {
   await t.shot('4-불러온뒤'); out.afterText = await txt(200);
   const newSt = await t.chatState(true);
   out.new = { ...read(newSt), board: boardOf(await world(t)), fmIndex: newSt.fmIndex, resumed: newSt.scriptstate?.$st_resumed };
-  out.same = { board: JSON.stringify(out.new.board) === JSON.stringify(out.old.board), items: JSON.stringify(out.new.items) === JSON.stringify(out.old.items), balance: out.new.balance === out.old.balance, people: JSON.stringify(out.new.people) === JSON.stringify(out.old.people), peopleEntries: [out.old.peopleEntries, out.new.peopleEntries] };
+  out.same = { board: JSON.stringify(out.new.board) === JSON.stringify(out.old.board), items: JSON.stringify(out.new.items) === JSON.stringify(out.old.items), balance: out.new.balance === out.old.balance, walletLog: JSON.stringify(out.new.walletLog) === JSON.stringify(out.old.walletLog), itemLog: JSON.stringify(out.new.itemLog) === JSON.stringify(out.old.itemLog), people: JSON.stringify(out.new.people) === JSON.stringify(out.old.people), peopleEntries: [out.old.peopleEntries, out.new.peopleEntries] };
   out.tabs = {};
   for (const v of ['board', 'map', 'mission', 'records', 'items', 'phone', 'settings']) { await nav(v); await t.shot(`5-${v}`); out.tabs[v] = { overflow: await overflow(), text: await txt(160) }; }
+  const click = (a, v) => F().evaluate(([a, v]) => { const b = document.createElement('button'); b.dataset.action = a; b.dataset.value = v; b.style.display = 'none'; document.querySelector('.gx').appendChild(b); b.click(); b.remove(); }, [a, v]).then(() => sleep(900));
+  await nav('items'); await click('items-sub', 'items'); await click('items-view', 'log'); await t.shot('5-items-log'); out.tabs['items-log'] = { overflow: await overflow(), text: await txt(300) };
+  await click('items-view', 'grid'); await click('items-sub', 'wallet'); await t.shot('5-items-wallet'); out.tabs['items-wallet'] = { overflow: await overflow(), text: await txt(300) };
   await t.closeWindow();
   // 새로고침해도 진행 중 화면인가
   await t.reload(); await sleep(800); await t.openWindow('.gx'); await sleep(1200); out.afterReload = await txt(80); await t.closeWindow();

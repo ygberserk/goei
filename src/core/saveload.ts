@@ -4,7 +4,7 @@
 // 기록마다 「어느 응답이 만든 것인가」가 붙어 있고, 새 채팅에는 그 응답이 없다. 그대로 옮기면 지워진 응답의 기록으로 보고 사라진다.
 // 그래서 담을 때 ① 지금 살아 있는 것만 골라 ② 기록마다 이미 있는 「응답과 상관없이 늘 사는」 꼴로 바꾼다. 읽고 쓰는 기존 코드는 그대로다.
 //   상황판 → 응답별 결과의 「바탕」(core/world/turns.ts)        일지·보고서 → 기준 응답 없는 줄
-//   소지품·주문 → 기준 응답 '' (직접 넣은 것과 같은 꼴)         가계부·포인트 → 지금 잔액이 시작 금액
+//   소지품·주문 → 기준 응답 '' (직접 넣은 것과 같은 꼴)         가계부·포인트 → 거래 줄째로, 기준 응답 없이
 //   인물 기록·호감 → 기준 응답 '#0' (처음 설정과 같은 자리)
 import type { Chat, ScriptState } from './types';
 import { chatSettingVars } from './settings';
@@ -12,20 +12,20 @@ import { TURNS_KEY, liveSnap, readTurns, serializeTurns } from './world/turns';
 import { WORLD_KEY } from './world/output';
 import { parseWorld, serializeWorld } from './world/engine';
 import { liveJournal, liveReports, recordVars } from './journal/store';
-import { ITEMS_VAR, itemLeft, itemsVars, liveItems, outItems, readItems, type Item, type Items } from './items';
-import { WALLET_VAR, aliveAnchors, readWallet, walletBalance, walletVars } from './wallet';
+import { ITEMS_VAR, itemLeft, itemsVars, liveItems, outItems, readItems, type Item, type ItemLog, type Items } from './items';
+import { WALLET_VAR, aliveAnchors, liveWallet, readWallet, walletBalance, walletVars, type Wallet } from './wallet';
 import { POINTS_VAR, pointsVars, readPoints } from './points';
 import { BM_ORDERS_KEY, COS_ORDERS_KEY, liveBmOrders, liveOrders as liveCosOrders } from './orders';
 import { HS_ORDERS_VAR, liveOrders as liveHsOrders, orderOpened, ordersVars as hsOrdersVars, type HsOrder } from './homeshop';
 import { userTurns } from './request';
-import { liveChanges, liveEntries, liveness, type Liveness } from './people/store';
+import { liveChanges, liveEntries, liveness, messageKey, type Liveness } from './people/store';
 import { PEOPLE_KEY, emptyStore, type Change, type Entry, type PeopleStore, type Person } from './people/types';
 import { FACTION_VAR_KEYS } from './factions';
 import { UNLOCK_VAR } from './lore';
 import { LOOK_KEY } from './looks';
 import { GN_KEYFIG, GN_NICK, GN_RAW } from './gnet';
 import { PH } from './phone';
-import { CARRIED_STATUS_VAR, carriedStatus, findStatusTags } from './world/status';
+import { CARRIED_STATUS_VAR, carriedStatus, findStatusTags, statusClock24 } from './world/status';
 import { WIKI_PREFIX } from './wiki';
 import type { LoreEntry } from './types';
 
@@ -72,13 +72,42 @@ const PLAIN_KEYS = ['$an_report', '$in_report', '$ms_report', '$ag_report', UNLO
 
 const str = (v: unknown) => (v === undefined || v === null ? '' : String(v));
 
+// ── 줄마다의 때 ──
+
+/** 응답마다 그때까지의 마지막 상태창 날짜·시각 (가계부·소지품 화면이 줄의 때를 찾는 셈과 같다). 옮긴 줄은 기준 응답이 없어 화면이 찾을 글이 없으니, 담을 때 줄에 적어 둔다 */
+export interface RpTimes { day: Map<string, string>; time: Map<string, string>; when: Map<string, string>; lastDay: string; lastWhen: string }
+export function rpTimes(chat: Chat): RpTimes {
+  const out: RpTimes = { day: new Map(), time: new Map(), when: new Map(), lastDay: '', lastWhen: '' };
+  let time = '';
+  const read = (text: string) => {
+    const tags = findStatusTags(text);
+    if (!tags.length) return;
+    const t = tags[tags.length - 1];
+    out.lastDay = t.date.trim() || out.lastDay;
+    time = statusClock24(t.time) || time;
+    const d = /(\d{4})\D+(\d{1,2})\D+(\d{1,2})/.exec(t.date ?? '');
+    const when = [d ? `${d[1]}.${d[2].padStart(2, '0')}.${d[3].padStart(2, '0')}` : (t.date ?? '').trim(), statusClock24(t.time)].filter(Boolean).join(' ');
+    if (when) out.lastWhen = when;
+  };
+  read(carriedStatus(chat.scriptstate));
+  (chat.message ?? []).forEach((m, i) => {
+    read(String(m.data ?? ''));
+    const k = messageKey(m, i);
+    out.day.set(k, out.lastDay);
+    out.time.set(k, time);
+    out.when.set(k, out.lastWhen);
+  });
+  return out;
+}
+
 // ── 소지품 ──
 
 /** 지금 가진 물건(과 두고 온·버린 물건)만, 기준 응답 없이. 소모품은 남은 횟수가 처음 횟수가 된다. 사용·처분 기록은 비운다 */
-export function carryItems(it: Items, alive: Set<string>): Items {
+export function carryItems(it: Items, alive: Set<string>, rp?: RpTimes): Items {
+  const whenOf = (x: { anchor: string; rpWhen?: string }): { rpWhen?: string } => { const w = x.rpWhen ?? (x.anchor ? rp?.when.get(x.anchor) : rp?.lastWhen); return w ? { rpWhen: w } : {}; };
   const strip = (e: Item): Item => {
     const { soldAt: _s, outHow: _h, outAt: _a, outKey: _k, backAt: _b, place: _p, mergedInto: _m, edits: _e, walletId: _w, ...rest } = e;
-    return { ...rest, anchor: '' };
+    return { ...rest, ...whenOf(e), anchor: '' };
   };
   const held = liveItems(it, alive).map((e) => {
     const left = itemLeft(it, e, alive);
@@ -96,7 +125,32 @@ export function carryItems(it: Items, alive: Set<string>): Items {
   const at = new Date().toISOString();
   return {
     list: [...held.map((h) => h.item), ...away],
-    log: held.filter((h) => h.used).map((h) => ({ id: `lg_carry_${h.item.id}`, name: h.item.name, what: 'use' as const, by: 'use' as const, anchor: '', item: h.item.id, n: h.used, at })),
+    // 지난 기록은 보는 용도로만 옮긴다: 기준 응답·인용·물건 번호를 떼서 남은 횟수 셈과 되살리기 판정에 끼지 않게 한다 (횟수는 위에서 이미 남은 값으로 옮겼다)
+    log: [
+      ...it.log.filter((l) => !l.anchor || alive.has(l.anchor)).map((l) => {
+        const { item: _i, quote: _q, key: _k, ...rest } = l as ItemLog & { key?: string };
+        return { ...rest, ...whenOf(l), anchor: '' } as ItemLog;
+      }),
+      ...held.filter((h) => h.used).map((h) => ({ id: `lg_carry_${h.item.id}`, name: h.item.name, what: 'use' as const, by: 'use' as const, anchor: '', item: h.item.id, n: h.used, at })),
+    ],
+  };
+}
+
+// ── 가계부·포인트 ──
+
+/** 살아 있는 거래 줄을 줄째로, 기준 응답 없이 (직접 넣은 거래와 같은 꼴 = 늘 산다). 인용은 응답 글이라 뗀다. 잔고는 그대로다 */
+export function carryWallet(w: Wallet, alive: Set<string>, rp?: RpTimes): Wallet {
+  let last = '';
+  return {
+    start: w.start,
+    log: liveWallet(w, alive).map((e) => {
+      const { quote: _q, ...rest } = e;
+      // 화면과 같은 셈: 기준 응답이 있으면 그 응답의 날짜·시각, 직접 넣은 줄은 앞 줄 날짜
+      const day = e.rpDay ?? (e.anchor ? rp?.day.get(e.anchor) ?? '' : last);
+      const time = e.rpTime ?? (e.anchor ? rp?.time.get(e.anchor) ?? '' : '');
+      last = day;
+      return { ...rest, anchor: '', ...(day ? { rpDay: day } : {}), ...(time ? { rpTime: time } : {}) };
+    }),
   };
 }
 
@@ -206,14 +260,15 @@ export function buildSave(chat: Chat, deps: SaveDeps): SaveFile {
   if (status) vars[CARRIED_STATUS_VAR] = status;
 
   // 소지품
-  const items = carryItems(readItems(ss), alive);
+  const rp = rpTimes(chat);
+  const items = carryItems(readItems(ss), alive, rp);
   if (str(ss[ITEMS_VAR])) Object.assign(vars, itemsVars(items));
 
   // 가계부·포인트: 지금 잔액이 시작 금액, 거래 줄은 비운다
   const wallet = readWallet(ss, deps.walletStart);
   const balance = walletBalance(wallet, alive);
-  if (str(ss[WALLET_VAR])) Object.assign(vars, walletVars({ start: balance, log: [] }));
-  if (str(ss[POINTS_VAR])) Object.assign(vars, pointsVars({ start: walletBalance(readPoints(ss), alive), log: [] }));
+  if (str(ss[WALLET_VAR])) Object.assign(vars, walletVars(carryWallet(wallet, alive, rp)));
+  if (str(ss[POINTS_VAR])) Object.assign(vars, pointsVars(carryWallet(readPoints(ss), alive, rp)));
 
   // 주문: 아직 안 받은 것만 (받은 것은 물건이 소지품에 있다). 주문한 응답·받으러 간 응답 표시는 뗀다
   const cos = liveCosOrders(ss, alive).filter((o) => !o.taken).map((o) => { const { walletId: _w, takenKey: _t, ...rest } = o; return { ...rest, anchor: '', orderedKey: '' }; });
